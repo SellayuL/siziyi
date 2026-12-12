@@ -5009,6 +5009,20 @@
           document.body.style.backgroundSize = 'cover';
           document.body.style.backgroundPosition = 'center';
         } catch (e) { document.body.style.backgroundImage = overlay; }
+        try {
+          window.__bgLoadedImage = im;      // 供背景亮度采样（同源图）
+          // 跨域图（CDN）另用 CORS 方式取一份，才能读像素做亮度采样
+          const probe = new Image();
+          probe.crossOrigin = 'anonymous';
+          probe.onload = () => {
+            window.__bgLoadedImage = probe;
+            __bgLumKey = '';
+            scheduleTextStroke(120, true);
+          };
+          probe.onerror = () => {};
+          probe.src = im.src;
+          scheduleTextStroke(120, true);    // 背景变了：重算描边颜色
+        } catch (e) {}
       };
       im.onerror = () => {
         if (reqId !== __bgReqId) return;
@@ -5357,6 +5371,13 @@
   const MIN_PIECE_CONTRAST = 2.1;   // 与棋盘底色对比度低于此值 → 判为"看起来糊在一起"
   function updatePieceOutline() {
     try {
+      const pstyle = pieceSel ? pieceSel.value : 'disc';
+      // 哭笑表情、瓶盖、蜡笔：造型自带辨识度，描边反而显脏 → 直接不描边
+      if (pstyle === 'laugh' || pstyle === 'cap' || pstyle === 'crayon') {
+        document.documentElement.style.setProperty('--outline-black', 'transparent');
+        document.documentElement.style.setProperty('--outline-white', 'transparent');
+        return;
+      }
       const cs = getComputedStyle(document.documentElement);
       const get = (k, d) => (cs.getPropertyValue(k).trim() || d);
       const bg = get('--hole', '#0f172a');
@@ -5375,7 +5396,54 @@
     if (boardWrap) boardWrap.classList.toggle('piece-outline', on);
     updatePieceOutline();
   }
-  // ---------- 字体描边：覆盖全部文本，按文字明暗自动黑/白描边 ----------
+  // ---------- 字体描边：text-shadow 向外扩（不再侵蚀字形），描边色按「字体色 ↔ 背景色」自动判定 ----------
+  let __bgLum = 0.15;          // 背景平均亮度（0=黑 1=白）
+  let __bgLumKey = '';         // 当前背景标识，用于缓存
+  function mixLuminance(a, b) { return (a + b) / 2; }
+  function hexLum(hex) {
+    try {
+      const h = String(hex).replace('#', '').trim();
+      const n2 = h.length === 3 ? h.split('').map(x => x + x).join('') : h;
+      const r = parseInt(n2.slice(0, 2), 16) || 0;
+      const g = parseInt(n2.slice(2, 4), 16) || 0;
+      const b = parseInt(n2.slice(4, 6), 16) || 0;
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    } catch (e) { return 0.5; }
+  }
+  function estimateBgLuminance() {
+    const key = (bgStyleSel && bgStyleSel.value) || '';
+    if (key && key === __bgLumKey) return __bgLum;
+    __bgLumKey = key;
+    // 1) 背景是图片：已加载的图缩小采样 24×24 求平均亮度
+    try {
+      const im = window.__bgLoadedImage;
+      if (im && im.complete && im.naturalWidth) {
+        const cv = document.createElement('canvas');
+        cv.width = 24; cv.height = 24;
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(im, 0, 0, 24, 24);
+        const d = ctx.getImageData(0, 0, 24, 24).data;
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < d.length; i += 4) { sum += (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255; cnt++; }
+        if (cnt) { __bgLum = sum / cnt; return __bgLum; }
+      }
+    } catch (e) { /* 跨域污染 → 回退 */ }
+    // 2) 回退：主题渐变两端色的平均亮度
+    try {
+      const cs = getComputedStyle(document.documentElement);
+      const a = cs.getPropertyValue('--bg-a').trim();
+      const b = cs.getPropertyValue('--bg-b').trim();
+      if (a && b) __bgLum = mixLuminance(hexLum(a), hexLum(b));
+    } catch (e) {}
+    return __bgLum;
+  }
+  // 描边色：字体与背景对比不足 → 取背景反差色（保底可读）；否则取字体反差色（只加深轮廓）
+  function pickOutlineColor(textLum, bgLum) {
+    if (Math.abs(textLum - bgLum) < 0.28) {
+      return bgLum > 0.5 ? 'rgba(0,0,0,.85)' : 'rgba(255,255,255,.92)';
+    }
+    return textLum > 0.6 ? 'rgba(0,0,0,.78)' : 'rgba(255,255,255,.9)';
+  }
   function textLuminance(col) {
     const m = String(col).match(/rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/);
     if (!m) return 0.9;
@@ -5388,10 +5456,12 @@
     requestAnimationFrame(() => {
       if (!SETTINGS.video.textOutline) return;
       try {
+        const bgLum = estimateBgLuminance();
         const els = document.querySelectorAll('.app :is(h1,h2,h3,h4,span,button,label,b,i,em,strong,div,option,a,p,input,select)');
         for (let i = 0; i < els.length; i++) {
           const el = els[i];
           if (!force && __strokeDone.has(el)) continue;   // 已处理且颜色未变：跳过
+          if (el.classList.contains('big')) continue;     // 结算大字的自带发光效果保留
           const tag = el.tagName;
           let hasText = tag === 'INPUT' || tag === 'SELECT';
           if (!hasText) {
@@ -5400,12 +5470,18 @@
               if (cn.nodeType === 3 && cn.textContent.trim()) { hasText = true; break; }
             }
           }
-          if (!hasText) { el.style.webkitTextStroke = ''; el.style.paintOrder = ''; continue; }
+          if (!hasText) { el.style.textShadow = ''; el.style.webkitTextStroke = ''; el.style.paintOrder = ''; continue; }
           let col;
           try { col = getComputedStyle(el).color; } catch (e) { continue; }
-          const lum = textLuminance(col);
-          el.style.paintOrder = 'stroke fill';
-          el.style.webkitTextStroke = lum > 0.62 ? '0.045em rgba(0,0,0,.72)' : '0.045em rgba(255,255,255,.85)';
+          const c = pickOutlineColor(textLuminance(col), bgLum);
+          const w = '0.05em';
+          // 八方向 text-shadow：只向外扩，字形体积保持不变 → 字更粗更清晰
+          el.style.textShadow = [
+            w + ' 0 0 ' + c, '-' + w + ' 0 0 ' + c, '0 ' + w + ' 0 ' + c, '0 -' + w + ' 0 ' + c,
+            w + ' ' + w + ' 0 ' + c, '-' + w + ' -' + w + ' 0 ' + c, w + ' -' + w + ' 0 ' + c, '-' + w + ' ' + w + ' 0 ' + c,
+          ].join(', ');
+          el.style.webkitTextStroke = '';
+          el.style.paintOrder = '';
           __strokeDone.add(el);
         }
       } catch (e) {}
@@ -5413,8 +5489,8 @@
   }
   function clearAllTextStrokes() {
     try {
-      const els = document.querySelectorAll('.app [style*="text-stroke"]');
-      els.forEach(el => { el.style.webkitTextStroke = ''; el.style.paintOrder = ''; });
+      const els = document.querySelectorAll('.app [style*="text-shadow"], .app [style*="text-stroke"]');
+      els.forEach(el => { el.style.textShadow = ''; el.style.webkitTextStroke = ''; el.style.paintOrder = ''; });
     } catch (e) {}
   }
   function scheduleTextStroke(delay, force) {
