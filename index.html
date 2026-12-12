@@ -3220,8 +3220,8 @@
   const sponsorImg = document.getElementById('sponsorImg');
   const sponsorQrTitle = document.getElementById('sponsorQrTitle');
   const SPONSOR_CHANNELS = {
-    afdian: { name: '⚡ 长期发电 · 扫码赞助', img: 'bg/sponsor.jpg?v=1797067507' },
-    wechat: { name: '💛 随手打赏 · 微信扫码', img: 'bg/sponsor-wechat.jpg?v=1797067507' },
+    afdian: { name: '⚡ 长期发电 · 扫码赞助', img: 'bg/sponsor.jpg' },
+    wechat: { name: '💛 随手打赏 · 微信扫码', img: 'bg/sponsor-wechat.jpg' },
   };
   function openSponsorChannel(key) {
     const cfg = SPONSOR_CHANNELS[key];
@@ -4944,13 +4944,13 @@
   // ---------- 背景：图片 / 纯色渐变 + 独立自定义按钮 ----------
   const BG_IMAGES = {
     gradient: null,
-    stars: 'bg/bg-stars.jpg?v=1797067507',
-    cyber: 'bg/bg-cyber.jpg?v=1797067507',
-    ink: 'bg/bg-ink.jpg?v=1797067507',
-    classroom: 'bg/bg-classroom.jpg?v=1797067507',
-    bamboo: 'bg/bg-bamboo.jpg?v=1797067507',
-    snow: 'bg/bg-snow.jpg?v=1797067507',
-    sakura: 'bg/bg-sakura.jpg?v=1797067507',
+    stars: 'bg/bg-stars.jpg',
+    cyber: 'bg/bg-cyber.jpg',
+    ink: 'bg/bg-ink.jpg',
+    classroom: 'bg/bg-classroom.jpg',
+    bamboo: 'bg/bg-bamboo.jpg',
+    snow: 'bg/bg-snow.jpg',
+    sakura: 'bg/bg-sakura.jpg',
   };
   const bgStyleSel = document.getElementById('bgStyleSel');
   const bgCustomBtn = document.getElementById('bgCustomBtn');
@@ -4962,15 +4962,32 @@
     snow: 'linear-gradient(rgba(4,8,22,.45), rgba(2,4,12,.72))',         // 雪夜蓝黑
     sakura: 'linear-gradient(rgba(22,6,26,.45), rgba(8,4,14,.70))',      // 樱色夜雾
   };
-  // 背景图加载：首次走缓存（快）；失败才换新参数重试（最多 3 次）；全失败用渐变兜底
+  // ===== 背景图加载：WebP 优先 + CDN 优先 + 同源回落 + 内容版本号 =====
+  // 构建时会把 CDN 前缀与背景图内容版本号写进下面两个常量（背景图未变则版本号不变，浏览器缓存可复用）
+  const BG_CDN = 'https://fastly.jsdelivr.net/gh/SellayuL/siziyi@main';/
+  const BG_STAMP = '73f29b42';
+  const __webpOK = (function () {
+    try {
+      const c = document.createElement('canvas');
+      return c.toDataURL('image/webp').indexOf('data:image/webp') === 0;
+    } catch (e) { return false; }
+  })();
+  function bgUrl(p, useCdn) {
+    if (!p) return p;
+    if (/^data:/i.test(p)) return p;                 // 内嵌版（单文件/APK）直接用
+    let u = p.replace(/^\.?\//, '');
+    if (__webpOK) u = u.replace(/\.(jpg|jpeg|png)$/i, '.webp');
+    if (useCdn && BG_CDN) u = BG_CDN + u;
+    if (BG_STAMP) u += (u.indexOf('?') >= 0 ? '&' : '?') + 'v=' + BG_STAMP;
+    return u;
+  }
   let __bgReqId = 0;
   function loadBgImageWithRetry(url, overlay) {
     const reqId = ++__bgReqId;
-    const attempt = (tries, bust) => {
-      if (reqId !== __bgReqId) return;   // 用户已切换别的背景
-      const u = (bust && /^https?:/i.test(url))
-        ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'bgv=' + Date.now()
-        : url;                            // 首次直接用原地址，命中浏览器缓存最快
+    // 第一轮走 CDN（若配置），失败后回落同源；都失败才用渐变兜底
+    const attempt = (tries, useCdn) => {
+      if (reqId !== __bgReqId) return;
+      const u = bgUrl(url, useCdn);
       const im = new Image();
       im.onload = () => {
         if (reqId !== __bgReqId) return;
@@ -4982,13 +4999,35 @@
       };
       im.onerror = () => {
         if (reqId !== __bgReqId) return;
-        if (tries > 0) setTimeout(() => attempt(tries - 1, true), 800);
-        else document.body.style.backgroundImage = overlay;   // 多次失败：先用纯渐变兜底
+        if (useCdn && BG_CDN) { attempt(2, false); return; }   // CDN 失败 → 换同源
+        if (tries > 0) { setTimeout(() => attempt(tries - 1, false), 700); return; }
+        document.body.style.backgroundImage = overlay;         // 最终兜底：纯渐变
       };
       im.src = u;
     };
-    attempt(3, false);
+    attempt(2, !!BG_CDN);
   }
+  // 空闲时温和预取其它背景图（慢网/省流模式不预取，逐个间隔加载，避免抢带宽）
+  (function prefetchBgs() {
+    try {
+      if (typeof Image === 'undefined') return;
+      const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      if (conn && (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || ''))) return;
+      const idle = window.requestIdleCallback || function (fn) { return setTimeout(fn, 1500); };
+      idle(() => {
+        const keys = Object.keys(BG_IMAGES).filter((k) => BG_IMAGES[k] && !/^data:/i.test(BG_IMAGES[k]) && !(bgStyleSel && bgStyleSel.value === k));
+        let i = 0;
+        const step = () => {
+          if (i >= keys.length) return;
+          const im = new Image();
+          im.src = bgUrl(BG_IMAGES[keys[i]], !!BG_CDN);
+          i++;
+          setTimeout(step, 900);
+        };
+        step();
+      }, { timeout: 5000 });
+    } catch (e) {}
+  })();
   function applyBgStyle(v) {
     const key = Object.prototype.hasOwnProperty.call(BG_IMAGES, v) ? v : 'gradient';
     const t = (bgCustomOn && bgCustom) ? bgCustom : currentThemeVars(BG_VARS);
