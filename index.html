@@ -1840,16 +1840,16 @@
       </div>
       <div class="tab-panel hidden" data-panel="video">
         <div class="settings-group">
-          <label class="set-row"><span>落子下坠弹动</span><input type="checkbox" id="setDropAnim" checked></label>
+          <label class="set-row"><span>落子弹动</span><input type="checkbox" id="setDropAnim" checked></label>
           <label class="set-row"><span>竖列选择箭头</span><input type="checkbox" id="setStripArrow" checked></label>
           <label class="set-row"><span>竖列悬停高亮</span><input type="checkbox" id="setColBright" checked></label>
           <label class="set-row"><span>棋子描边（自动对比）</span><input type="checkbox" id="setPieceOutline" checked></label>
-          <label class="set-row"><span>字体描边（标题/计分/状态）</span><input type="checkbox" id="setTextOutline" checked></label>
+          <label class="set-row"><span>字体描边</span><input type="checkbox" id="setTextOutline" checked></label>
         </div>
       </div>
       <div class="tab-panel hidden" data-panel="ui">
         <div class="settings-group">
-          <label class="set-row"><span>整体缩放（含棋盘）</span><input type="range" id="setUiScale" min="70" max="130" step="5" value="100"><b id="setUiScaleVal">100%</b></label>
+          <label class="set-row"><span>整体缩放</span><input type="range" id="setUiScale" min="70" max="130" step="5" value="100"><b id="setUiScaleVal">100%</b></label>
           <label class="set-row"><span>快捷</span>
             <span>
               <button class="btn mini" id="uiScaleSmall">小</button>
@@ -3206,9 +3206,17 @@
     gameScreen.classList.add('hidden');
     logScreen.classList.add('hidden');
     closeSizeMenu();
+    // 回到主页：关闭自定义配色面板，并恢复四角快捷按钮（否则 paint-open 会一直藏着角落按钮）
+    try {
+      const pp = document.getElementById('paintPanel');
+      const pb = document.getElementById('paintBtn');
+      if (pp && !pp.classList.contains('hidden')) {
+        pp.classList.add('hidden');
+        if (pb) pb.textContent = '🎨 自定义配色';
+      }
+      document.body.classList.remove('paint-open');
+    } catch (e) {}
     menuScreen.classList.remove('hidden');
-    // 同步四角按钮的显示状态（防 paint-open 残留导致按钮隐藏）
-    try { document.body.classList.toggle('paint-open', !paintPanel.classList.contains('hidden')); } catch (e) {}
     updateLanUi();
   }
 
@@ -5457,11 +5465,13 @@
       if (!SETTINGS.video.textOutline) return;
       try {
         const bgLum = estimateBgLuminance();
+        const __settingsEl = document.getElementById('settingsScreen');
         const els = document.querySelectorAll('.app :is(h1,h2,h3,h4,span,button,label,b,i,em,strong,div,option,a,p,input,select)');
         for (let i = 0; i < els.length; i++) {
           const el = els[i];
           if (!force && __strokeDone.has(el)) continue;   // 已处理且颜色未变：跳过
           if (el.classList.contains('big')) continue;     // 结算大字的自带发光效果保留
+          if (__settingsEl && __settingsEl.contains(el)) { el.style.textShadow = ''; continue; }   // 设置界面不描边
           const tag = el.tagName;
           let hasText = tag === 'INPUT' || tag === 'SELECT';
           if (!hasText) {
