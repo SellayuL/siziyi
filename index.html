@@ -4030,13 +4030,22 @@
 
   // ---------- 按需加载：二维码生成库 / 扫码解码库 ----------
   function loadScriptOnce(src, checkFn) {
+    // 依次尝试：各 CDN 线路 → 同源
+    const candidates = [];
+    for (let i = 0; i < BG_CDNS.length; i++) candidates.push(BG_CDNS[i] + src);
+    candidates.push(src);
     return new Promise((resolve, reject) => {
       if (checkFn()) return resolve(true);
-      const sc = document.createElement('script');
-      sc.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
-      sc.onload = () => resolve(checkFn());
-      sc.onerror = () => reject(new Error('load error'));
-      document.head.appendChild(sc);
+      let idx = 0;
+      const tryNext = () => {
+        if (idx >= candidates.length) { reject(new Error('load error')); return; }
+        const sc = document.createElement('script');
+        sc.src = candidates[idx] + '?v=' + Date.now();
+        sc.onload = () => (checkFn() ? resolve(true) : tryNext());
+        sc.onerror = () => { idx++; tryNext(); };
+        document.head.appendChild(sc);
+      };
+      tryNext();
     });
   }
   async function ensureQrLib() {
@@ -4964,7 +4973,8 @@
   };
   // ===== 背景图加载：WebP 优先 + CDN 优先 + 同源回落 + 内容版本号 =====
   // 构建时会把 CDN 前缀与背景图内容版本号写进下面两个常量（背景图未变则版本号不变，浏览器缓存可复用）
-  const BG_CDN = 'https://fastly.jsdelivr.net/gh/SellayuL/siziyi@main';/
+  // 构建时写入：CDN 线路（按实测：gcore 最快，testingcf 备用；最后回落同源）
+  const BG_CDNS = ['https://gcore.jsdelivr.net/gh/SellayuL/siziyi@main/', 'https://testingcf.jsdelivr.net/gh/SellayuL/siziyi@main/'];
   const BG_STAMP = '73f29b42';
   const __webpOK = (function () {
     try {
@@ -4972,22 +4982,25 @@
       return c.toDataURL('image/webp').indexOf('data:image/webp') === 0;
     } catch (e) { return false; }
   })();
-  function bgUrl(p, useCdn) {
+  function bgUrl(p, cdnIndex) {
     if (!p) return p;
     if (/^data:/i.test(p)) return p;                 // 内嵌版（单文件/APK）直接用
     let u = p.replace(/^\.?\//, '');
     if (__webpOK) u = u.replace(/\.(jpg|jpeg|png)$/i, '.webp');
-    if (useCdn && BG_CDN) u = BG_CDN + u;
+    const base = (cdnIndex >= 0 && BG_CDNS[cdnIndex]) ? BG_CDNS[cdnIndex] : '';
+    if (base) u = base + u;
     if (BG_STAMP) u += (u.indexOf('?') >= 0 ? '&' : '?') + 'v=' + BG_STAMP;
     return u;
   }
   let __bgReqId = 0;
   function loadBgImageWithRetry(url, overlay) {
     const reqId = ++__bgReqId;
-    // 第一轮走 CDN（若配置），失败后回落同源；都失败才用渐变兜底
-    const attempt = (tries, useCdn) => {
+    // 依次尝试：gcore → testingcf → 同源（每次失败换下一条），全失败用渐变兜底
+    let cdnIdx = BG_CDNS.length ? 0 : -1;
+    let localTries = 2;
+    const attempt = () => {
       if (reqId !== __bgReqId) return;
-      const u = bgUrl(url, useCdn);
+      const u = bgUrl(url, cdnIdx);
       const im = new Image();
       im.onload = () => {
         if (reqId !== __bgReqId) return;
@@ -4999,13 +5012,14 @@
       };
       im.onerror = () => {
         if (reqId !== __bgReqId) return;
-        if (useCdn && BG_CDN) { attempt(2, false); return; }   // CDN 失败 → 换同源
-        if (tries > 0) { setTimeout(() => attempt(tries - 1, false), 700); return; }
-        document.body.style.backgroundImage = overlay;         // 最终兜底：纯渐变
+        if (cdnIdx >= 0 && cdnIdx < BG_CDNS.length - 1) { cdnIdx++; attempt(); return; }  // 换下一条 CDN
+        if (cdnIdx >= 0) { cdnIdx = -1; attempt(); return; }                             // CDN 用完 → 同源
+        if (localTries > 0) { localTries--; setTimeout(attempt, 700); return; }
+        document.body.style.backgroundImage = overlay;                                    // 兜底渐变
       };
       im.src = u;
     };
-    attempt(2, !!BG_CDN);
+    attempt();
   }
   // 空闲时温和预取其它背景图（慢网/省流模式不预取，逐个间隔加载，避免抢带宽）
   (function prefetchBgs() {
