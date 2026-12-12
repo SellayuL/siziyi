@@ -330,15 +330,61 @@
     align-items: center;
     gap: 6px;
   }
+  /* 中等宽度：左右悬浮，面板宽度随屏幕自适应收窄 */
   @media (max-width: 1120px) {
     .paint {
-      flex-direction: column;
-      justify-content: flex-start;
+      flex-direction: row;
       align-items: center;
-      gap: 14px;
-      padding: 16px;
-      overflow: auto;
+      justify-content: space-between;
+      padding: 0 8px;
+      gap: 8px;
+      overflow: visible;
     }
+    .paint-col {
+      min-width: 0;
+      width: clamp(128px, 21vw, 250px);
+      max-width: none;
+      max-height: 92vh;
+      overflow: auto;
+      padding: 10px 12px;
+      font-size: 12px;
+      gap: 8px;
+    }
+  }
+  /* 窄屏：左右完全放不下 → 改为底部左右并排 */
+  @media (max-width: 660px) {
+    .paint {
+      top: auto;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: auto;
+      max-height: 42vh;
+      flex-direction: row;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+      gap: 6px;
+      overflow: visible;
+    }
+    .paint-col {
+      flex: 1 1 0;
+      min-width: 0;
+      width: auto;
+      max-width: none;
+      max-height: 40vh;
+      overflow: auto;
+      padding: 8px 10px;
+      font-size: 10px;
+      gap: 5px;
+      border-radius: 12px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .4);
+    }
+    .paint-col label { font-size: 10px; gap: 4px; }
+    .paint input[type=color] { width: 22px; height: 18px; }
+    .paint input[type=range] { width: 52px; }
+    .paint select { font-size: 10px; padding: 2px 4px; max-width: 84px; }
+    .paint-row { gap: 5px; padding-top: 3px; }
   }
   /* ---- 手机横屏适配：与电脑版一致（左右面板 + 紧凑纵向） ---- */
   @media (orientation: landscape) and (max-height: 560px) {
@@ -1988,37 +2034,43 @@
 <div id="remoteModal" class="overlay hidden">
   <div class="card profile-card remote-card">
     <h2>🌍 远程联机</h2>
-    <div class="remote-badge">功能预留 · 暂未开放</div>
+    <div class="remote-badge" id="remoteBadge">公网对战 · 需服务器</div>
 
     <div class="form-row">
-      <input id="remoteNameInput" class="profile-input" placeholder="你的昵称" maxlength="12" disabled>
+      <input id="remoteApiInput" class="profile-input" placeholder="服务器地址 https://..." maxlength="120">
+      <button id="remoteApiSaveBtn" class="btn mini" type="button">保存</button>
+    </div>
+    <div id="remoteMsg" class="lan-msg pstats"></div>
+
+    <div class="form-row">
+      <input id="remoteNameInput" class="profile-input" placeholder="你的昵称" maxlength="12">
     </div>
 
     <div class="section-label">创建房间</div>
     <div class="form-row">
-      <select id="remoteSizeSel" class="profile-input lan-size-sel" disabled>
+      <select id="remoteSizeSel" class="profile-input lan-size-sel">
         <option value="7">7 × 7</option>
         <option value="9">9 × 9</option>
         <option value="12">12 × 12</option>
         <option value="16">16 × 16</option>
       </select>
-      <button id="remoteCreateBtn" class="btn" type="button" disabled>创建房间</button>
+      <button id="remoteCreateBtn" class="btn" type="button">创建房间</button>
     </div>
 
     <div class="section-label">加入房间</div>
     <div class="form-row">
-      <input id="remoteRoomInput" class="profile-input" placeholder="房间码" maxlength="8" disabled>
-      <button id="remoteJoinBtn" class="btn" type="button" disabled>加入</button>
-      <button id="remoteScanBtn" class="btn" type="button" disabled>📷 扫一扫</button>
+      <input id="remoteRoomInput" class="profile-input" placeholder="房间码" maxlength="8">
+      <button id="remoteJoinBtn" class="btn" type="button">加入</button>
+      <button id="remoteScanBtn" class="btn" type="button">📷 扫一扫</button>
     </div>
 
     <div class="list-head">
       <span class="section-label">在线房间</span>
-      <button class="btn mini" type="button" disabled>↻ 刷新</button>
+      <button id="remoteRefreshBtn" class="btn mini" type="button">↻ 刷新</button>
     </div>
-    <div class="lan-list remote-list"><div class="pstats">功能开放后显示公网房间</div></div>
+    <div id="remoteList" class="lan-list remote-list"><div class="pstats">暂无房间</div></div>
 
-    <div class="pstats remote-tip">开放后支持：跨网络对战 · 房间码 / 二维码邀请 · 战绩云端同步</div>
+    <div class="pstats remote-tip">房主建房后把房间码发给朋友；双方的服务器地址要一致（部署好公网服务器后会自动填好）。</div>
     <div class="row-actions">
       <button id="remoteBackBtn" class="btn" type="button">返回</button>
       <button id="remoteCloseBtn" class="btn" type="button">关闭</button>
@@ -3168,8 +3220,8 @@
   const sponsorImg = document.getElementById('sponsorImg');
   const sponsorQrTitle = document.getElementById('sponsorQrTitle');
   const SPONSOR_CHANNELS = {
-    afdian: { name: '⚡ 长期发电 · 扫码赞助', img: 'bg/sponsor.jpg?v=1796987486' },
-    wechat: { name: '💛 随手打赏 · 微信扫码', img: 'bg/sponsor-wechat.jpg?v=1796987486' },
+    afdian: { name: '⚡ 长期发电 · 扫码赞助', img: 'bg/sponsor.jpg?v=1797067507' },
+    wechat: { name: '💛 随手打赏 · 微信扫码', img: 'bg/sponsor-wechat.jpg?v=1797067507' },
   };
   function openSponsorChannel(key) {
     const cfg = SPONSOR_CHANNELS[key];
@@ -3464,7 +3516,16 @@
   window.addEventListener('pagehide', () => { try { stopScanner(); } catch (e) {} });
 
   // ---------- 云端账号同步 ----------
-  const CLOUD_API = (location.protocol === 'file:') ? 'http://localhost:8123' : '';
+  // 公网后端地址：部署好服务器后把地址填到 DEFAULT_API，全体玩家自动生效
+  const DEFAULT_API = '';
+  let CLOUD_API = (location.protocol === 'file:') ? 'http://localhost:8123' : '';
+  (function initApiBase() {
+    try {
+      const saved = localStorage.getItem('connect4-7x7-api');
+      if (saved) { CLOUD_API = saved.replace(/\/+$/, ''); return; }
+    } catch (e) {}
+    if (DEFAULT_API) CLOUD_API = DEFAULT_API.replace(/\/+$/, '');
+  })();
   let cloudApplying = false;
   let cloudPushTimer = null;
   function cloudToken() { return sessionStorage.getItem('connect4-7x7-cloud-token') || ''; }
@@ -3744,6 +3805,91 @@
   });
   const remoteCloseBtn = document.getElementById('remoteCloseBtn');
   if (remoteCloseBtn) remoteCloseBtn.addEventListener('click', () => { if (remoteModal) remoteModal.classList.add('hidden'); });
+
+  // ---- 远程联机：服务器地址 + 建房/加入/刷列表 ----
+  function remoteMsg(t) { const el = document.getElementById('remoteMsg'); if (el) el.textContent = t || ''; }
+  const remoteApiInput = document.getElementById('remoteApiInput');
+  if (remoteApiInput) remoteApiInput.value = CLOUD_API;
+  const remoteApiSaveBtn = document.getElementById('remoteApiSaveBtn');
+  if (remoteApiSaveBtn) remoteApiSaveBtn.addEventListener('click', () => {
+    let v = (remoteApiInput && remoteApiInput.value ? remoteApiInput.value : '').trim().replace(/\/+$/, '');
+    if (v && !/^https?:\/\//i.test(v)) v = 'https://' + v;
+    try {
+      if (v) localStorage.setItem('connect4-7x7-api', v);
+      else localStorage.removeItem('connect4-7x7-api');
+    } catch (e) {}
+    CLOUD_API = v;
+    remoteMsg(v ? ('已保存：' + v) : '已清空（远程功能不可用）');
+    renderCloudStatus();
+    refreshRemoteList();
+  });
+  async function refreshRemoteList() {
+    const listEl = document.getElementById('remoteList');
+    if (!listEl) return;
+    if (!CLOUD_API) { listEl.innerHTML = '<div class="pstats">请先填写服务器地址</div>'; return; }
+    listEl.innerHTML = '<div class="pstats">加载中…</div>';
+    const r = await lanApi('/api/lan/list');
+    if (!r || !r.ok || !Array.isArray(r.rooms)) {
+      listEl.innerHTML = '<div class="pstats">无法连接服务器（' + ((r && r.error) || '网络错误') + '）</div>';
+      return;
+    }
+    if (!r.rooms.length) { listEl.innerHTML = '<div class="pstats">暂无房间，先创建一个吧</div>'; return; }
+    listEl.innerHTML = '';
+    r.rooms.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'lan-row';
+      const left = document.createElement('div');
+      const host = document.createElement('div');
+      host.className = 'lan-host';
+      host.textContent = '房间 ' + item.room;
+      const meta = document.createElement('div');
+      meta.className = 'lan-meta';
+      meta.textContent = (item.cols || 7) + '×' + (item.rows || 7) + ' · ' + (item.players || 1) + '/2 人';
+      left.appendChild(host); left.appendChild(meta);
+      const btn = document.createElement('button');
+      btn.className = 'btn mini';
+      btn.type = 'button';
+      btn.textContent = '加入';
+      btn.addEventListener('click', async () => {
+        const name = (document.getElementById('remoteNameInput').value || '').trim() || '玩家';
+        remoteMsg('加入中…');
+        const jr = await lanApi('/api/lan/join', { room: item.room, name });
+        if (!jr || !jr.ok) { remoteMsg('加入失败：' + ((jr && jr.error) || '网络错误')); return; }
+        lanStart(jr.room, jr.token, jr.color, jr.cols, jr.rows);
+      });
+      row.appendChild(left); row.appendChild(btn);
+      listEl.appendChild(row);
+    });
+  }
+  const remoteRefreshBtn = document.getElementById('remoteRefreshBtn');
+  if (remoteRefreshBtn) remoteRefreshBtn.addEventListener('click', refreshRemoteList);
+  const remoteCreateBtn = document.getElementById('remoteCreateBtn');
+  if (remoteCreateBtn) remoteCreateBtn.addEventListener('click', async () => {
+    if (!CLOUD_API) { remoteMsg('请先填写并保存服务器地址'); return; }
+    const name = (document.getElementById('remoteNameInput').value || '').trim() || '玩家';
+    const size = Number(document.getElementById('remoteSizeSel').value) || 7;
+    remoteMsg('创建中…');
+    const r = await lanApi('/api/lan/create', { name, cols: size, rows: size });
+    if (!r || !r.ok) { remoteMsg('创建失败：' + ((r && r.error) || '网络错误')); return; }
+    remoteMsg('房间号：' + r.room);
+    lanStart(r.room, r.token, r.color, r.cols, r.rows);
+  });
+  const remoteJoinBtn = document.getElementById('remoteJoinBtn');
+  if (remoteJoinBtn) remoteJoinBtn.addEventListener('click', async () => {
+    if (!CLOUD_API) { remoteMsg('请先填写并保存服务器地址'); return; }
+    const name = (document.getElementById('remoteNameInput').value || '').trim() || '玩家';
+    const rid = (document.getElementById('remoteRoomInput').value || '').trim();
+    if (!/^\d{4,8}$/.test(rid)) { remoteMsg('房间码是 4~8 位数字'); return; }
+    remoteMsg('加入中…');
+    const r = await lanApi('/api/lan/join', { room: rid, name });
+    if (!r || !r.ok) { remoteMsg('加入失败：' + ((r && r.error) || '网络错误')); return; }
+    lanStart(r.room, r.token, r.color, r.cols, r.rows);
+  });
+  const remoteScanBtn = document.getElementById('remoteScanBtn');
+  if (remoteScanBtn) remoteScanBtn.addEventListener('click', () => {
+    if (typeof openScanner === 'function') openScanner();
+    else remoteMsg('当前环境不支持扫码');
+  });
   if (remoteModal) remoteModal.addEventListener('click', (e) => { if (e.target === e.currentTarget) remoteModal.classList.add('hidden'); });
   const netLanBtn = document.getElementById('netLanBtn');
   if (netLanBtn) netLanBtn.addEventListener('click', () => {
@@ -4798,13 +4944,13 @@
   // ---------- 背景：图片 / 纯色渐变 + 独立自定义按钮 ----------
   const BG_IMAGES = {
     gradient: null,
-    stars: 'bg/bg-stars.jpg?v=1796987486',
-    cyber: 'bg/bg-cyber.jpg?v=1796987486',
-    ink: 'bg/bg-ink.jpg?v=1796987486',
-    classroom: 'bg/bg-classroom.jpg?v=1796987486',
-    bamboo: 'bg/bg-bamboo.jpg?v=1796987486',
-    snow: 'bg/bg-snow.jpg?v=1796987486',
-    sakura: 'bg/bg-sakura.jpg?v=1796987486',
+    stars: 'bg/bg-stars.jpg?v=1797067507',
+    cyber: 'bg/bg-cyber.jpg?v=1797067507',
+    ink: 'bg/bg-ink.jpg?v=1797067507',
+    classroom: 'bg/bg-classroom.jpg?v=1797067507',
+    bamboo: 'bg/bg-bamboo.jpg?v=1797067507',
+    snow: 'bg/bg-snow.jpg?v=1797067507',
+    sakura: 'bg/bg-sakura.jpg?v=1797067507',
   };
   const bgStyleSel = document.getElementById('bgStyleSel');
   const bgCustomBtn = document.getElementById('bgCustomBtn');
